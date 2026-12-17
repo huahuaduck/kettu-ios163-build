@@ -1,0 +1,632 @@
+diff --git a/Kettu.xcodeproj/project.pbxproj b/Kettu.xcodeproj/project.pbxproj
+index 7d8d44f..dae5371 100644
+--- a/Kettu.xcodeproj/project.pbxproj
++++ b/Kettu.xcodeproj/project.pbxproj
+@@ -478,7 +478,7 @@
+ 					"DEBUG=1",
+ 					"$(inherited)",
+ 				);
+-				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
++				IPHONEOS_DEPLOYMENT_TARGET = 16.3;
+ 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+ 				MARKETING_VERSION = 0.0.10;
+ 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+@@ -503,7 +503,7 @@
+ 				ENABLE_NS_ASSERTIONS = NO;
+ 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+ 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+-				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
++				IPHONEOS_DEPLOYMENT_TARGET = 16.3;
+ 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+ 				MARKETING_VERSION = 0.0.10;
+ 				MTL_ENABLE_DEBUG_INFO = NO;
+diff --git a/Kettu.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved b/Kettu.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+index 60e9f44..34f8016 100644
+--- a/Kettu.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
++++ b/Kettu.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+@@ -24,8 +24,7 @@
+       "kind" : "remoteSourceControl",
+       "location" : "https://github.com/ChimeHQ/SwiftTreeSitter",
+       "state" : {
+-        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f",
+-        "version" : "0.25.0"
++        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f"
+       }
+     },
+     {
+diff --git a/Kettu/Artifacts/ArtifactSheets.swift b/Kettu/Artifacts/ArtifactSheets.swift
+index a00e6d9..d86dc48 100644
+--- a/Kettu/Artifacts/ArtifactSheets.swift
++++ b/Kettu/Artifacts/ArtifactSheets.swift
+@@ -38,7 +38,7 @@ struct VersionsSheet: View {
+         footer
+       }
+       .presentationDetents([.height(526), .large])
+-      .presentationBackgroundInteraction(.enabled(upThrough: .height(526)))
++      .kettuAllowBackground(through: .height(526))
+       .kettuSheet()
+     }
+   }
+@@ -223,7 +223,7 @@ struct CommentsSheet: View {
+         if !pending.isEmpty, let session = targetSession { footer(session) }
+       }
+       .presentationDetents([.height(520), .large])
+-      .presentationBackgroundInteraction(.enabled(upThrough: .height(520)))
++      .kettuAllowBackground(through: .height(520))
+       .kettuSheet()
+     }
+   }
+diff --git a/Kettu/Artifacts/ArtifactWeb.swift b/Kettu/Artifacts/ArtifactWeb.swift
+index 20d14ec..4fc65a5 100644
+--- a/Kettu/Artifacts/ArtifactWeb.swift
++++ b/Kettu/Artifacts/ArtifactWeb.swift
+@@ -197,7 +197,7 @@ enum ArtifactWeb {
+     view.uiDelegate = `guard`
+     view.allowsLinkPreview = false
+     view.allowsBackForwardNavigationGestures = false
+-    view.isInspectable = false
++    if #available(iOS 16.4, *) { view.isInspectable = false }
+     view.isFindInteractionEnabled = false
+     return view
+   }
+diff --git a/Kettu/Changes/PullRequestSheet.swift b/Kettu/Changes/PullRequestSheet.swift
+index 653aa53..b1f1152 100644
+--- a/Kettu/Changes/PullRequestSheet.swift
++++ b/Kettu/Changes/PullRequestSheet.swift
+@@ -79,8 +79,8 @@ struct PullRequestSheet: View {
+       }
+       .presentationDetents([.height(GeometrySafety.detentHeight(height, fallback: 320))])
+       .presentationDragIndicator(.visible)
+-      .presentationBackground(Palette.card)
+-      .presentationCornerRadius(26)
++      .kettuSheetBackground(Palette.card)
++      .kettuCornerRadius(26)
+       .task { await load() }
+       .task(id: authorLogin) {
+         // An older host has no pictures; the initial stays.
+diff --git a/Kettu/Common/Compat.swift b/Kettu/Common/Compat.swift
+index b7a8cd8..a007ffb 100644
+--- a/Kettu/Common/Compat.swift
++++ b/Kettu/Common/Compat.swift
+@@ -1027,3 +1027,52 @@ extension Color {
+     )
+   }
+ }
++
++// MARK: - Sheet and scrolling fallbacks for iOS 16.3
++
++extension View {
++  @ViewBuilder
++  func kettuSizeBounce(axes: Axis.Set = .vertical) -> some View {
++    if #available(iOS 16.4, *) {
++      self.scrollBounceBehavior(.basedOnSize, axes: axes)
++    } else {
++      self
++    }
++  }
++
++  @ViewBuilder
++  func kettuSheetBackground(_ color: Color) -> some View {
++    if #available(iOS 16.4, *) {
++      self.presentationBackground(color)
++    } else {
++      self.background(color)
++    }
++  }
++
++  @ViewBuilder
++  func kettuCornerRadius(_ radius: CGFloat) -> some View {
++    if #available(iOS 16.4, *) {
++      self.presentationCornerRadius(radius)
++    } else {
++      self
++    }
++  }
++
++  @ViewBuilder
++  func kettuCompactPopover() -> some View {
++    if #available(iOS 16.4, *) {
++      self.presentationCompactAdaptation(.popover)
++    } else {
++      self
++    }
++  }
++
++  @ViewBuilder
++  func kettuAllowBackground(through detent: PresentationDetent) -> some View {
++    if #available(iOS 16.4, *) {
++      self.presentationBackgroundInteraction(.enabled(upThrough: detent))
++    } else {
++      self
++    }
++  }
++}
+diff --git a/Kettu/Common/FittedSheet.swift b/Kettu/Common/FittedSheet.swift
+index 9e9877d..8f9ea9d 100644
+--- a/Kettu/Common/FittedSheet.swift
++++ b/Kettu/Common/FittedSheet.swift
+@@ -33,7 +33,7 @@ struct FittedSheet<Header: View, Content: View>: View {
+             if GeometrySafety.valueChangedMeaningfully(from: contentHeight, to: $0) { contentHeight = $0 }
+           }
+       }
+-      .scrollBounceBehavior(.basedOnSize)
++      .kettuSizeBounce()
+     }
+     .presentationDetents([fit, .large], selection: $detent)
+     .kettuOnChange(of: fit) { if detent != .large { detent = fit } }
+diff --git a/Kettu/Common/LinkConfirmation.swift b/Kettu/Common/LinkConfirmation.swift
+index 4a9adb2..0582321 100644
+--- a/Kettu/Common/LinkConfirmation.swift
++++ b/Kettu/Common/LinkConfirmation.swift
+@@ -131,7 +131,7 @@ private struct LinkConfirmationSheet: View {
+       }
+       .presentationDetents([.height(GeometrySafety.detentHeight(height, fallback: 260))])
+       .presentationDragIndicator(.visible)
+-      .presentationBackground(Palette.card)
++      .kettuSheetBackground(Palette.card)
+     }
+   }
+ 
+diff --git a/Kettu/Common/MenuCard.swift b/Kettu/Common/MenuCard.swift
+index 96d914c..d182491 100644
+--- a/Kettu/Common/MenuCard.swift
++++ b/Kettu/Common/MenuCard.swift
+@@ -182,7 +182,7 @@ struct MenuAdaptiveScroll<Content: View>: View {
+         ScrollView {
+           VStack(alignment: .leading, spacing: 0) { content }
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .kettuSizeBounce()
+         .onAppear {
+           if let scrollToID {
+             proxy.scrollTo(scrollToID, anchor: .center)
+diff --git a/Kettu/Common/SheetParts.swift b/Kettu/Common/SheetParts.swift
+index 62a0e51..9ddbdb8 100644
+--- a/Kettu/Common/SheetParts.swift
++++ b/Kettu/Common/SheetParts.swift
+@@ -91,10 +91,10 @@ extension View {
+   /// The kit's sheet look: its own ground, the white card or the gray desk for a grouped one,
+   /// with the system's grabber.
+   func kettuSheet(desk: Bool = false) -> some View {
+-    presentationBackground(desk ? Palette.desk : Palette.card)
++    kettuSheetBackground(desk ? Palette.desk : Palette.card)
+       .presentationDragIndicator(.visible)
+       // iOS 26 适配大圆角浮动卡片风格，iOS 18 贴边面板采用更协调的 24pt 圆角。
+-      .presentationCornerRadius(kettuSheetCornerRadius)
++      .kettuCornerRadius(kettuSheetCornerRadius)
+   }
+ }
+ 
+diff --git a/Kettu/Composer/ComposerMentions.swift b/Kettu/Composer/ComposerMentions.swift
+index cbb930a..dd05ab4 100644
+--- a/Kettu/Composer/ComposerMentions.swift
++++ b/Kettu/Composer/ComposerMentions.swift
+@@ -172,7 +172,7 @@ struct MentionList: View {
+       }
+       .padding(4)
+     }
+-    .scrollBounceBehavior(.basedOnSize)
++    .kettuSizeBounce()
+     .frame(maxHeight: 280)
+     .fixedSize(horizontal: false, vertical: true)
+     .background {
+diff --git a/Kettu/Composer/HistoryList.swift b/Kettu/Composer/HistoryList.swift
+index 54b8702..3ec0832 100644
+--- a/Kettu/Composer/HistoryList.swift
++++ b/Kettu/Composer/HistoryList.swift
+@@ -61,7 +61,7 @@ struct HistoryList: View {
+         }
+         .padding(.horizontal, 4)
+       }
+-      .scrollBounceBehavior(.basedOnSize)
++      .kettuSizeBounce()
+       .frame(maxHeight: 320)
+       .fixedSize(horizontal: false, vertical: true)
+       Text("Tap one to put it in the box. Messages Kettu or other sessions sent are not listed.")
+diff --git a/Kettu/Home/SubagentBadge.swift b/Kettu/Home/SubagentBadge.swift
+index 6c50dbc..bb08277 100644
+--- a/Kettu/Home/SubagentBadge.swift
++++ b/Kettu/Home/SubagentBadge.swift
+@@ -44,7 +44,7 @@ struct SubagentBadge: View {
+         )
+         .popover(isPresented: $listing) {
+           SubagentList(host: host, subagents: subagents) { listing = false }
+-            .presentationCompactAdaptation(.popover)
++            .kettuCompactPopover()
+         }
+       }
+     }
+@@ -97,7 +97,7 @@ struct SubagentList: View {
+             }
+           }
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .kettuSizeBounce()
+         .frame(maxHeight: 320)
+         .fixedSize(horizontal: false, vertical: true)
+         Divider().padding(.vertical, 4)
+diff --git a/Kettu/Hosts/HostsView.swift b/Kettu/Hosts/HostsView.swift
+index a7334c0..5b79688 100644
+--- a/Kettu/Hosts/HostsView.swift
++++ b/Kettu/Hosts/HostsView.swift
+@@ -143,7 +143,7 @@ struct HostsView: View {
+           }
+           .presentationDetents([.height(420)])
+           .presentationDragIndicator(.visible)
+-          .presentationBackground(Palette.card)
++          .kettuSheetBackground(Palette.card)
+         }
+       }
+       .sheet(item: $groupPairing, onDismiss: { Task { await readAccountComputers() } }) { model in
+@@ -616,7 +616,7 @@ struct AddComputerPage: View {
+           }
+           .presentationDetents([.height(420)])
+           .presentationDragIndicator(.visible)
+-          .presentationBackground(Palette.card)
++          .kettuSheetBackground(Palette.card)
+         }
+       }
+       .sheet(item: $group, onDismiss: { Task { await readComputers() } }) { model in
+diff --git a/Kettu/Marketplace/MarketParts.swift b/Kettu/Marketplace/MarketParts.swift
+index dd4ea58..b9b6f87 100644
+--- a/Kettu/Marketplace/MarketParts.swift
++++ b/Kettu/Marketplace/MarketParts.swift
+@@ -590,7 +590,7 @@ extension View {
+       }
+       .presentationDetents([.height(GeometrySafety.detentHeight(height.wrappedValue, minimum: 200, fallback: 200))])
+       .presentationDragIndicator(.visible)
+-      .presentationBackground(ViewerSheets.ground)
++      .kettuSheetBackground(ViewerSheets.ground)
+   }
+ }
+ 
+diff --git a/Kettu/Marketplace/MarketWorkflowFlow.swift b/Kettu/Marketplace/MarketWorkflowFlow.swift
+index d46269b..80c57e3 100644
+--- a/Kettu/Marketplace/MarketWorkflowFlow.swift
++++ b/Kettu/Marketplace/MarketWorkflowFlow.swift
+@@ -481,7 +481,7 @@ private struct MarketStepChart: View {
+       .frame(width: layout.width - Self.shift, alignment: .leading)
+       .padding(.top, 8)
+     }
+-    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
++    .kettuSizeBounce(axes: .horizontal)
+     .scrollIndicators(.hidden)
+     .background { MarketDots() }
+     .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18, style: .continuous))
+diff --git a/Kettu/Marketplace/McpTerminal.swift b/Kettu/Marketplace/McpTerminal.swift
+index 3bc3701..208c922 100644
+--- a/Kettu/Marketplace/McpTerminal.swift
++++ b/Kettu/Marketplace/McpTerminal.swift
+@@ -339,7 +339,7 @@ struct McpTerminalOnSheet: View {
+           }
+           .padding(.bottom, 24)
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .kettuSizeBounce()
+         McpSheetFoot(
+           note: Text(restartNote), cancel: Text("Cancel"), confirm: Text("Turn on"), busy: working,
+           disabled: plan == nil, onCancel: { dismiss() }, onConfirm: { Task { await turnOn() } })
+@@ -609,7 +609,7 @@ struct McpTerminalOffSheet: View {
+           }
+           .padding(.bottom, 24)
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .kettuSizeBounce()
+         McpSheetFoot(
+           cancel: Text("Cancel"), confirm: Text("Turn off"), busy: working, disabled: plan == nil,
+           onCancel: { dismiss() }, onConfirm: { Task { await turnOff() } })
+@@ -685,7 +685,7 @@ struct McpTerminalDriftSheet: View {
+             if GeometrySafety.valueChangedMeaningfully(from: fit.content, to: measured) { fit.content = measured }
+           }
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .kettuSizeBounce()
+         McpSheetFoot(
+           note: Text("Kettu backs up the file again before it writes."), cancel: Text("Decide later"),
+           confirm: Text("Apply"), busy: working, disabled: drifts == nil, onCancel: { dismiss() },
+@@ -836,7 +836,7 @@ struct McpTerminalRestoreSheet: View {
+             if GeometrySafety.valueChangedMeaningfully(from: fit.content, to: measured) { fit.content = measured }
+           }
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .kettuSizeBounce()
+       }
+       .modifier(McpFitted(fit: fit))
+       .task {
+diff --git a/Kettu/Marketplace/McpToolReview.swift b/Kettu/Marketplace/McpToolReview.swift
+index 2ce34c4..b9c1d5e 100644
+--- a/Kettu/Marketplace/McpToolReview.swift
++++ b/Kettu/Marketplace/McpToolReview.swift
+@@ -42,7 +42,7 @@ struct McpToolReviewSheet: View {
+         }
+         .padding(.bottom, 16)
+       }
+-      .scrollBounceBehavior(.basedOnSize)
++      .kettuSizeBounce()
+       .kettuSafeAreaBar(edge: .bottom) { footer }
+       .presentationDetents([.large])
+       .kettuSheet(desk: true)
+diff --git a/Kettu/Overview/OverviewTimeline.swift b/Kettu/Overview/OverviewTimeline.swift
+index 4384aee..da4db62 100644
+--- a/Kettu/Overview/OverviewTimeline.swift
++++ b/Kettu/Overview/OverviewTimeline.swift
+@@ -191,7 +191,7 @@ struct OverviewTimelineRow: View {
+                   attachmentAnchor: .rect(.bounds), arrowEdge: .bottom
+                 ) {
+                   Text(verbatim: bar.name.isEmpty ? facts.title : bar.name).font(.subheadline).padding(.horizontal, 12)
+-                    .presentationCompactAdaptation(.popover)
++                    .kettuCompactPopover()
+                 }
+             }
+           }
+diff --git a/Kettu/Pairing/PairingRequestSheet.swift b/Kettu/Pairing/PairingRequestSheet.swift
+index 596de0e..91511d8 100644
+--- a/Kettu/Pairing/PairingRequestSheet.swift
++++ b/Kettu/Pairing/PairingRequestSheet.swift
+@@ -90,7 +90,7 @@ struct PairingRequestSheet: View {
+         .frame(maxWidth: .infinity)
+         .padding(.bottom, 12)
+       }
+-      .scrollBounceBehavior(.basedOnSize)
++      .kettuSizeBounce()
+       .scrollDismissesKeyboard(.interactively)
+       .safeAreaInset(edge: .bottom, spacing: 0) {
+         footer
+diff --git a/Kettu/Projects/HostFolderBrowser.swift b/Kettu/Projects/HostFolderBrowser.swift
+index f72e741..a72b3c2 100644
+--- a/Kettu/Projects/HostFolderBrowser.swift
++++ b/Kettu/Projects/HostFolderBrowser.swift
+@@ -260,7 +260,7 @@ private struct HostFolderPage: View {
+                   Text("Only folders are listed, with paths as \(host.displayName) writes them.")
+                     .font(.subheadline)
+                     .padding()
+-                    .presentationCompactAdaptation(.popover)
++                    .kettuCompactPopover()
+                 }
+               }
+             }
+diff --git a/Kettu/Requests/McpDocks.swift b/Kettu/Requests/McpDocks.swift
+index c133470..c9fe548 100644
+--- a/Kettu/Requests/McpDocks.swift
++++ b/Kettu/Requests/McpDocks.swift
+@@ -306,7 +306,7 @@ struct DockScroll<Content: View>: View {
+     ScrollView {
+       content.onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+     }
+-    .scrollBounceBehavior(.basedOnSize)
++    .kettuSizeBounce()
+     .frame(height: height > 0 ? min(height, 300) : nil)
+   }
+ }
+diff --git a/Kettu/Requests/RequestDock.swift b/Kettu/Requests/RequestDock.swift
+index 780f828..6415c31 100644
+--- a/Kettu/Requests/RequestDock.swift
++++ b/Kettu/Requests/RequestDock.swift
+@@ -470,7 +470,7 @@ private struct QuestionDock<Pager: View>: View {
+         }
+       }
+     }
+-    .scrollBounceBehavior(.basedOnSize)
++    .kettuSizeBounce()
+     .frame(maxHeight: 330)
+     .fixedSize(horizontal: false, vertical: true)
+   }
+diff --git a/Kettu/Session/Composer.swift b/Kettu/Session/Composer.swift
+index 201c609..c01fe0a 100644
+--- a/Kettu/Session/Composer.swift
++++ b/Kettu/Session/Composer.swift
+@@ -1266,7 +1266,7 @@ struct SlashMenu: View {
+       }
+       .padding(6)
+     }
+-    .scrollBounceBehavior(.basedOnSize)
++    .kettuSizeBounce()
+     .frame(maxHeight: 280)
+     .fixedSize(horizontal: false, vertical: true)
+     .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+diff --git a/Kettu/Session/ContextSheet.swift b/Kettu/Session/ContextSheet.swift
+index ece22fe..7bd4644 100644
+--- a/Kettu/Session/ContextSheet.swift
++++ b/Kettu/Session/ContextSheet.swift
+@@ -88,13 +88,13 @@ struct ContextSheet: View {
+           .padding(.top, 22)
+           .padding(.bottom, 24)
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .kettuSizeBounce()
+         .toolbar(.hidden, for: .navigationBar)
+         .navigationDestination(for: ContextList.self) { ContextListView(list: $0) }
+       }
+       .presentationDetents([.large])
+       .presentationDragIndicator(.visible)
+-      .presentationBackground(Palette.card)
++      .kettuSheetBackground(Palette.card)
+       .task(id: readKey) { await read() }
+       .task { await readExtras() }
+     }
+diff --git a/Kettu/Session/EditFromHereSheet.swift b/Kettu/Session/EditFromHereSheet.swift
+index 6d73ce9..0edc4f8 100644
+--- a/Kettu/Session/EditFromHereSheet.swift
++++ b/Kettu/Session/EditFromHereSheet.swift
+@@ -64,7 +64,7 @@ struct EditFromHereSheet: View {
+       }
+       .presentationDetents([.height(GeometrySafety.detentHeight(height, minimum: 260, fallback: 260))])
+       .presentationDragIndicator(.visible)
+-      .presentationBackground(Palette.card)
++      .kettuSheetBackground(Palette.card)
+     }
+   }
+ 
+diff --git a/Kettu/Session/ElicitationCards.swift b/Kettu/Session/ElicitationCards.swift
+index b617006..912e561 100644
+--- a/Kettu/Session/ElicitationCards.swift
++++ b/Kettu/Session/ElicitationCards.swift
+@@ -77,7 +77,7 @@ struct ElicitationFormCard: View {
+       }
+     } content: {
+       ScrollView { list }
+-        .scrollBounceBehavior(.basedOnSize)
++        .kettuSizeBounce()
+         .frame(maxHeight: 260)
+         .fixedSize(horizontal: false, vertical: true)
+     } actions: {
+diff --git a/Kettu/Session/GenUiHtmlView.swift b/Kettu/Session/GenUiHtmlView.swift
+index c51c230..e12c131 100644
+--- a/Kettu/Session/GenUiHtmlView.swift
++++ b/Kettu/Session/GenUiHtmlView.swift
+@@ -124,7 +124,7 @@ private struct GenUiWebViewRepresentable: UIViewRepresentable {
+     webView.scrollView.isScrollEnabled = true
+     webView.allowsLinkPreview = false
+     webView.allowsBackForwardNavigationGestures = false
+-    webView.isInspectable = false
++    if #available(iOS 16.4, *) { webView.isInspectable = false }
+     webView.isFindInteractionEnabled = false
+ 
+     context.coordinator.load(html: html, state: state, readOnly: readOnly, isDark: isDark, into: webView)
+diff --git a/Kettu/Session/ModelMenu.swift b/Kettu/Session/ModelMenu.swift
+index b8ef681..7d3832f 100644
+--- a/Kettu/Session/ModelMenu.swift
++++ b/Kettu/Session/ModelMenu.swift
+@@ -192,7 +192,7 @@ struct ModelMenu: View {
+       .padding(6)
+       .onGeometryChange(for: CGFloat.self, of: \.size.height) { mainHeight = $0 }
+     }
+-    .scrollBounceBehavior(.basedOnSize)
++    .kettuSizeBounce()
+     .scrollIndicators(.hidden)
+     .frame(maxHeight: maxHeight)
+     .fixedSize(horizontal: false, vertical: true)
+@@ -246,7 +246,7 @@ struct ModelMenu: View {
+           }
+         }
+       }
+-      .scrollBounceBehavior(.basedOnSize)
++      .kettuSizeBounce()
+       .mask {
+         LinearGradient(
+           stops: [.init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top,
+@@ -282,7 +282,7 @@ struct ModelMenu: View {
+           ForEach(shown) { agentRow($0) }
+         }
+       }
+-      .scrollBounceBehavior(.basedOnSize)
++      .kettuSizeBounce()
+       .frame(maxHeight: listMaxHeight)
+       .fixedSize(horizontal: false, vertical: true)
+       foot(agentNote.map { Text($0) } ?? Text("Agents on \(host.displayName)"))
+diff --git a/Kettu/Session/PluginThread.swift b/Kettu/Session/PluginThread.swift
+index f0ae110..c5b0039 100644
+--- a/Kettu/Session/PluginThread.swift
++++ b/Kettu/Session/PluginThread.swift
+@@ -177,8 +177,8 @@ struct PluginLinkSheet: View {
+       }
+       .presentationDetents([.height(GeometrySafety.detentHeight(height, fallback: 320))])
+       .presentationDragIndicator(.visible)
+-      .presentationBackground(Palette.card)
+-      .presentationCornerRadius(26)
++      .kettuSheetBackground(Palette.card)
++      .kettuCornerRadius(26)
+       .task { await load() }
+       .alert("Open this link?", isPresented: $confirming) {
+         Button("Open") { if let url = URL(string: target.url) { openURL(url) } }
+diff --git a/Kettu/Session/SessionMenuParts.swift b/Kettu/Session/SessionMenuParts.swift
+index daae792..3ccd0fd 100644
+--- a/Kettu/Session/SessionMenuParts.swift
++++ b/Kettu/Session/SessionMenuParts.swift
+@@ -156,7 +156,7 @@ struct RemoveWorktreeSheet: View {
+               factsHeight = $0
+             }
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .kettuSizeBounce()
+         .frame(height: min(factsHeight, 320))
+         Text("The conversation stays. While the branch is kept, the next message makes the worktree again.")
+           .font(.footnote)
+@@ -174,7 +174,7 @@ struct RemoveWorktreeSheet: View {
+       }
+       .presentationDetents([.height(GeometrySafety.detentHeight(height, minimum: 280, fallback: 280))])
+       .presentationDragIndicator(.visible)
+-      .presentationBackground(Palette.card)
++      .kettuSheetBackground(Palette.card)
+       .interactiveDismissDisabled(busy)
+       .task { await inspect() }
+     }
+diff --git a/Kettu/Session/SessionViewers.swift b/Kettu/Session/SessionViewers.swift
+index bb30013..8a5107e 100644
+--- a/Kettu/Session/SessionViewers.swift
++++ b/Kettu/Session/SessionViewers.swift
+@@ -698,7 +698,7 @@ struct OutlineList: View {
+         }
+         .padding(Self.inset)
+       }
+-      .scrollBounceBehavior(.basedOnSize)
++      .kettuSizeBounce()
+       .frame(maxHeight: maxHeight)
+       .fixedSize(horizontal: false, vertical: true)
+       .onAppear { if let reading { proxy.scrollTo(reading, anchor: .center) } }
+diff --git a/Kettu/Session/SubagentBar.swift b/Kettu/Session/SubagentBar.swift
+index 5a9a5ed..ffbb9e8 100644
+--- a/Kettu/Session/SubagentBar.swift
++++ b/Kettu/Session/SubagentBar.swift
+@@ -104,7 +104,7 @@ struct SubagentBar: View {
+     .buttonStyle(.plain)
+     .accessibilityLabel(Text("Context \(percent)% used"))
+     .popover(isPresented: $showingContext, arrowEdge: .bottom) {
+-      SubagentContext(usage: usage).presentationCompactAdaptation(.popover)
++      SubagentContext(usage: usage).kettuCompactPopover()
+     }
+   }
+ }
+diff --git a/Kettu/Welcome/OnboardingSteps.swift b/Kettu/Welcome/OnboardingSteps.swift
+index 0c09bef..6f2fa7b 100644
+--- a/Kettu/Welcome/OnboardingSteps.swift
++++ b/Kettu/Welcome/OnboardingSteps.swift
+@@ -50,7 +50,7 @@ struct OnboardingContent<Content: View, Actions: View>: View {
+         .frame(maxWidth: 560, alignment: .leading)
+         .frame(maxWidth: .infinity)
+       }
+-      .scrollBounceBehavior(.basedOnSize)
++      .kettuSizeBounce()
+       VStack(spacing: 6) { actions }
+         .padding(.horizontal, 20)
+         .padding(.top, 8)
+diff --git a/Kettu/Welcome/StartParts.swift b/Kettu/Welcome/StartParts.swift
+index c5a0dff..4b0ead4 100644
+--- a/Kettu/Welcome/StartParts.swift
++++ b/Kettu/Welcome/StartParts.swift
+@@ -48,7 +48,7 @@ struct StartPage<Content: View, Actions: View>: View {
+         .frame(maxWidth: 560)
+         .frame(maxWidth: .infinity, minHeight: floating ? proxy.size.height : nil)
+       }
+-      .scrollBounceBehavior(.basedOnSize)
++      .kettuSizeBounce()
+     }
+     .safeAreaInset(edge: .bottom, spacing: 0) {
+       VStack(spacing: 10) { actions() }
+diff --git a/Packages/KettuKit/Package.resolved b/Packages/KettuKit/Package.resolved
+index d0dd2c4..8c92c51 100644
+--- a/Packages/KettuKit/Package.resolved
++++ b/Packages/KettuKit/Package.resolved
+@@ -24,8 +24,7 @@
+       "kind" : "remoteSourceControl",
+       "location" : "https://github.com/ChimeHQ/SwiftTreeSitter",
+       "state" : {
+-        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f",
+-        "version" : "0.25.0"
++        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f"
+       }
+     },
+     {
+diff --git a/Packages/KettuKit/Package.swift b/Packages/KettuKit/Package.swift
+index 392612b..6098a6c 100644
+--- a/Packages/KettuKit/Package.swift
++++ b/Packages/KettuKit/Package.swift
+@@ -15,7 +15,7 @@ let package = Package(
+     .package(url: "https://github.com/pointfreeco/swift-perception", from: "2.0.12"),
+     // 1.19 and later run a build plugin on the library, which Xcode and CI would have to trust.
+     .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.18.0"),
+-    .package(url: "https://github.com/ChimeHQ/SwiftTreeSitter", exact: "0.25.0"),
++    .package(url: "https://github.com/ChimeHQ/SwiftTreeSitter", revision: "08ef81eb8620617b55b08868126707ad72bf754f"),
+     // Later releases of the JavaScript, Python, YAML and CSS grammars add their scanner only when
+     // the manifest runs in the package's folder, which SwiftPM does not do, and fail to link.
+     .package(url: "https://github.com/tree-sitter/tree-sitter-typescript", exact: "0.23.2"),
