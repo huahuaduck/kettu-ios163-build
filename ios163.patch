@@ -519,6 +519,19 @@ index 2ce34c4..b9c1d5e 100644
        .kettuSafeAreaBar(edge: .bottom) { footer }
        .presentationDetents([.large])
        .kettuSheet(desk: true)
+diff --git a/Kettu/Media/MediaViewer.swift b/Kettu/Media/MediaViewer.swift
+index b85197e..a572697 100644
+--- a/Kettu/Media/MediaViewer.swift
++++ b/Kettu/Media/MediaViewer.swift
+@@ -1006,7 +1006,7 @@ private final class MediaPageSlot {
+     lastVideo = video
+     let host = UIHostingController(rootView: MediaVideoPageView(item: item, video: video, onRetry: onRetry))
+     host.view.backgroundColor = .clear
+-    host.safeAreaRegions = []
++    if #available(iOS 16.4, *) { host.safeAreaRegions = [] }
+     parent.addChild(host)
+     host.view.frame = contentView.bounds
+     host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/Kettu/Overview/OverviewTimeline.swift b/Kettu/Overview/OverviewTimeline.swift
 index 4384aee..da4db62 100644
 --- a/Kettu/Overview/OverviewTimeline.swift
