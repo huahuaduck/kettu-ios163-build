@@ -34,6 +34,144 @@ index 60e9f44..34f8016 100644
        }
      },
      {
+diff --git a/Kettu/Account/AccountModel.swift b/Kettu/Account/AccountModel.swift
+index 85565ca..ebd004b 100644
+--- a/Kettu/Account/AccountModel.swift
++++ b/Kettu/Account/AccountModel.swift
+@@ -1,6 +1,7 @@
+ import AuthenticationServices
+ import KettuKit
+ import SwiftUI
++import UIKit
+ import os
+ 
+ /// The signed-in account's id, which every connection's hello names, readable off the main thread.
+@@ -115,26 +116,11 @@ final class AccountModel {
+   /// The status now, then each change, for what follows the account beside the screens.
+   func statuses() -> AsyncStream<AccountStatus> { core.statuses() }
+ 
+-  /// Opens the website's sign-in in the system's web sign-in from `session`, the view's
+-  /// `webAuthenticationSession`, and returns how it ended.
++  /// Use the sign-in action from the presenting view.
+   @discardableResult
+-  func signIn(using session: WebAuthenticationSession) async -> AccountStatus {
++  func signIn(using web: @escaping KettuAccount.WebSignIn) async -> AccountStatus {
+     if let signing { return await signing.value }
+     let core = core
+-    let web: KettuAccount.WebSignIn = { @MainActor url in
+-      do {
+-        if #available(iOS 17.4, *) {
+-          return try await session.authenticate(
+-            using: url, callback: .customScheme(AccountService.callbackScheme), preferredBrowserSession: .shared,
+-            additionalHeaderFields: [:])
+-        } else {
+-          return try await session.authenticate(
+-            using: url, callbackURLScheme: AccountService.callbackScheme, preferredBrowserSession: .shared)
+-        }
+-      } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+-        throw SignInCancelled()
+-      }
+-    }
+     let task = Task { await core.signIn(with: web) }
+     signing = task
+     defer { signing = nil }
+@@ -273,3 +259,96 @@ struct CloudServices: Sendable {
+       "\(text, privacy: .public) is no http or https URL; using the project's service")
+   }
+ }
++
++extension EnvironmentValues {
++  /// Preserve the scene-specific SwiftUI action on supported systems.
++  nonisolated var kettuWebSignIn: KettuAccount.WebSignIn {
++    if #available(iOS 16.4, *) {
++      let session = self.webAuthenticationSession
++      return { @MainActor url in
++        do {
++          if #available(iOS 17.4, *) {
++            return try await session.authenticate(
++              using: url, callback: .customScheme(AccountService.callbackScheme), preferredBrowserSession: .shared,
++              additionalHeaderFields: [:])
++          } else {
++            return try await session.authenticate(
++              using: url, callbackURLScheme: AccountService.callbackScheme, preferredBrowserSession: .shared)
++          }
++        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
++          throw SignInCancelled()
++        }
++      }
++    }
++    return { url in try await KettuLegacyLogin.open(url) }
++  }
++}
++
++/// A new presentation context and continuation for each iOS 16.3 sign-in.
++@MainActor
++private final class KettuLegacyLogin: NSObject, ASWebAuthenticationPresentationContextProviding {
++  private let window: UIWindow
++  private var session: ASWebAuthenticationSession?
++  private var pending: CheckedContinuation<URL, any Error>?
++
++  private init(window: UIWindow) {
++    self.window = window
++    super.init()
++  }
++
++  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
++    window
++  }
++
++  static func open(_ url: URL) async throws -> URL {
++    guard let window = UIApplication.shared.connectedScenes
++      .compactMap({ $0 as? UIWindowScene })
++      .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil })?.keyWindow
++    else { throw URLError(.cannotLoadFromNetwork) }
++    let login = KettuLegacyLogin(window: window)
++    return try await withTaskCancellationHandler {
++      try Task.checkCancellation()
++      return try await login.start(url)
++    } onCancel: {
++      Task { @MainActor in login.cancel() }
++    }
++  }
++
++  private func start(_ url: URL) async throws -> URL {
++    try Task.checkCancellation()
++    return try await withCheckedThrowingContinuation { continuation in
++      pending = continuation
++      let browser = ASWebAuthenticationSession(
++        url: url, callbackURLScheme: AccountService.callbackScheme
++      ) { [weak self] callback, error in
++        Task { @MainActor in
++          if let failure = error as? ASWebAuthenticationSessionError, failure.code == .canceledLogin {
++            self?.finish(.failure(SignInCancelled()))
++          } else if let error {
++            self?.finish(.failure(error))
++          } else if let callback {
++            self?.finish(.success(callback))
++          } else {
++            self?.finish(.failure(URLError(.badServerResponse)))
++          }
++        }
++      }
++      session = browser
++      browser.presentationContextProvider = self
++      if !browser.start() { finish(.failure(URLError(.cannotConnectToHost))) }
++    }
++  }
++
++  private func cancel() {
++    let browser = session
++    finish(.failure(CancellationError()))
++    browser?.cancel()
++  }
++
++  private func finish(_ result: Result<URL, any Error>) {
++    guard let continuation = pending else { return }
++    pending = nil
++    session = nil
++    continuation.resume(with: result)
++  }
++}
 diff --git a/Kettu/Artifacts/ArtifactSheets.swift b/Kettu/Artifacts/ArtifactSheets.swift
 index a00e6d9..d86dc48 100644
 --- a/Kettu/Artifacts/ArtifactSheets.swift
@@ -85,10 +223,10 @@ index 653aa53..b1f1152 100644
        .task(id: authorLogin) {
          // An older host has no pictures; the initial stays.
 diff --git a/Kettu/Common/Compat.swift b/Kettu/Common/Compat.swift
-index b7a8cd8..a007ffb 100644
+index b7a8cd8..e37aae6 100644
 --- a/Kettu/Common/Compat.swift
 +++ b/Kettu/Common/Compat.swift
-@@ -1027,3 +1027,52 @@ extension Color {
+@@ -1027,3 +1027,61 @@ extension Color {
      )
    }
  }
@@ -136,6 +274,15 @@ index b7a8cd8..a007ffb 100644
 +  func kettuAllowBackground(through detent: PresentationDetent) -> some View {
 +    if #available(iOS 16.4, *) {
 +      self.presentationBackgroundInteraction(.enabled(upThrough: detent))
++    } else {
++      self
++    }
++  }
++
++  @ViewBuilder
++  func kettuKeepMenuOpen() -> some View {
++    if #available(iOS 16.4, *) {
++      self.menuActionDismissBehavior(.disabled)
 +    } else {
 +      self
 +    }
@@ -267,6 +414,19 @@ index a7334c0..5b79688 100644
          }
        }
        .sheet(item: $group, onDismiss: { Task { await readComputers() } }) { model in
+diff --git a/Kettu/Marketplace/MarketInstalled.swift b/Kettu/Marketplace/MarketInstalled.swift
+index fb7c273..c9fc1e3 100644
+--- a/Kettu/Marketplace/MarketInstalled.swift
++++ b/Kettu/Marketplace/MarketInstalled.swift
+@@ -505,7 +505,7 @@ private struct KettuAgentsMenu: View {
+         .frame(height: 30)
+         .background { Color.clear.raised(.control, in: RoundedRectangle(cornerRadius: 9, style: .continuous)) }
+       }
+-      .menuActionDismissBehavior(.disabled)
++      .kettuKeepMenuOpen()
+       .tint(Palette.ink)
+       .disabled(off == nil || !model.host.state.isConnected)
+       .accessibilityLabel(Text("Agents that get Kettu's tools"))
 diff --git a/Kettu/Marketplace/MarketParts.swift b/Kettu/Marketplace/MarketParts.swift
 index dd4ea58..b9b6f87 100644
 --- a/Kettu/Marketplace/MarketParts.swift
@@ -293,6 +453,19 @@ index d46269b..80c57e3 100644
      .scrollIndicators(.hidden)
      .background { MarketDots() }
      .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18, style: .continuous))
+diff --git a/Kettu/Marketplace/McpImport.swift b/Kettu/Marketplace/McpImport.swift
+index d1886a5..be2be72 100644
+--- a/Kettu/Marketplace/McpImport.swift
++++ b/Kettu/Marketplace/McpImport.swift
+@@ -213,7 +213,7 @@ struct McpAgentsMenu: View {
+           .background { Color.clear.raised(.card, in: RoundedRectangle(cornerRadius: 9, style: .continuous)) }
+         }
+       }
+-      .menuActionDismissBehavior(.disabled)
++      .kettuKeepMenuOpen()
+       .accessibilityLabel(Text("Use in"))
+     }
+   }
 diff --git a/Kettu/Marketplace/McpTerminal.swift b/Kettu/Marketplace/McpTerminal.swift
 index 3bc3701..208c922 100644
 --- a/Kettu/Marketplace/McpTerminal.swift
@@ -359,6 +532,27 @@ index 4384aee..da4db62 100644
                  }
              }
            }
+diff --git a/Kettu/Pairing/PairingModel.swift b/Kettu/Pairing/PairingModel.swift
+index 1f7d3a3..c47dfa9 100644
+--- a/Kettu/Pairing/PairingModel.swift
++++ b/Kettu/Pairing/PairingModel.swift
+@@ -125,14 +125,14 @@ final class PairingModel {
+   }
+ 
+   /// Signs in to Kettu, as a code with relays alone needs, then pairs again with the same code.
+-  func signIn(using session: WebAuthenticationSession) {
++  func signIn(using session: @escaping KettuAccount.WebSignIn) {
+     Task {
+       if await app.account.signIn(using: session).account != nil { connect() }
+     }
+   }
+ 
+   /// Signs out of this account and in to the computer's, then pairs again with the same code.
+-  func switchAccount(using session: WebAuthenticationSession) {
++  func switchAccount(using session: @escaping KettuAccount.WebSignIn) {
+     Task {
+       await app.account.signOut()
+       if await app.account.signIn(using: session).account != nil { connect() }
 diff --git a/Kettu/Pairing/PairingRequestSheet.swift b/Kettu/Pairing/PairingRequestSheet.swift
 index 596de0e..91511d8 100644
 --- a/Kettu/Pairing/PairingRequestSheet.swift
@@ -372,6 +566,34 @@ index 596de0e..91511d8 100644
        .scrollDismissesKeyboard(.interactively)
        .safeAreaInset(edge: .bottom, spacing: 0) {
          footer
+diff --git a/Kettu/Pairing/PairingSteps.swift b/Kettu/Pairing/PairingSteps.swift
+index 9559287..b78afc4 100644
+--- a/Kettu/Pairing/PairingSteps.swift
++++ b/Kettu/Pairing/PairingSteps.swift
+@@ -94,7 +94,7 @@ struct PairingFailureView: View {
+   let model: PairingModel
+   let error: PairingError
+   let close: () -> Void
+-  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
++  @Environment(\.kettuWebSignIn) private var kettuWebSignIn
+   @Environment(\.openURL) private var openURL
+ 
+   private var device: String { UIDevice.current.model }
+@@ -235,12 +235,12 @@ struct PairingFailureView: View {
+       Button("Try again", action: model.retry).buttonStyle(.primary(.large, fill: true))
+       Button("Scan again", action: model.scanAgain).buttonStyle(.secondary(.large, fill: true))
+     case .signedOut:
+-      Button("Sign in to Kettu") { model.signIn(using: webAuthenticationSession) }
++      Button("Sign in to Kettu") { model.signIn(using: kettuWebSignIn) }
+         .buttonStyle(.primary(.large, fill: true))
+         .disabled(model.app.account.isSigningIn)
+       Button("Scan again", action: model.scanAgain).buttonStyle(.secondary(.large, fill: true))
+     case .closing(.otherAccount):
+-      Button("Sign in with that account") { model.switchAccount(using: webAuthenticationSession) }
++      Button("Sign in with that account") { model.switchAccount(using: kettuWebSignIn) }
+         .buttonStyle(.primary(.large, fill: true))
+         .disabled(model.app.account.isSigningIn)
+       Button("Scan again", action: model.scanAgain).buttonStyle(.secondary(.large, fill: true))
 diff --git a/Kettu/Projects/HostFolderBrowser.swift b/Kettu/Projects/HostFolderBrowser.swift
 index f72e741..a72b3c2 100644
 --- a/Kettu/Projects/HostFolderBrowser.swift
@@ -458,7 +680,7 @@ index 6d73ce9..0edc4f8 100644
    }
  
 diff --git a/Kettu/Session/ElicitationCards.swift b/Kettu/Session/ElicitationCards.swift
-index b617006..912e561 100644
+index b617006..4921c22 100644
 --- a/Kettu/Session/ElicitationCards.swift
 +++ b/Kettu/Session/ElicitationCards.swift
 @@ -77,7 +77,7 @@ struct ElicitationFormCard: View {
@@ -470,6 +692,15 @@ index b617006..912e561 100644
          .frame(maxHeight: 260)
          .fixedSize(horizontal: false, vertical: true)
      } actions: {
+@@ -206,7 +206,7 @@ struct ElicitationFormCard: View {
+           } label: {
+             menuLabel(picked(field.key, choices))
+           }
+-          .menuActionDismissBehavior(.disabled)
++          .kettuKeepMenuOpen()
+         }
+       case .unsupported:
+         EmptyView()
 diff --git a/Kettu/Session/GenUiHtmlView.swift b/Kettu/Session/GenUiHtmlView.swift
 index c51c230..e12c131 100644
 --- a/Kettu/Session/GenUiHtmlView.swift
@@ -577,6 +808,28 @@ index 5a9a5ed..ffbb9e8 100644
      }
    }
  }
+diff --git a/Kettu/Settings/YouView.swift b/Kettu/Settings/YouView.swift
+index 5ac1937..d11993a 100644
+--- a/Kettu/Settings/YouView.swift
++++ b/Kettu/Settings/YouView.swift
+@@ -31,7 +31,7 @@ enum YouPage: Hashable {
+ /// own settings, the connection and About, each a tap away.
+ struct YouView: View {
+   @Environment(\.appModel) private var app
+-  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
++  @Environment(\.kettuWebSignIn) private var kettuWebSignIn
+   @AppStorage(AppLock.unlockKey) private var faceID = false
+   @AppStorage(RunningSendMode.storageKey) private var runningSendMode = RunningSendMode.queue
+   @AppStorage("appearance") private var appearance = Appearance.system
+@@ -340,7 +340,7 @@ struct YouView: View {
+ 
+   private func signIn() {
+     Task {
+-      if case .signedOut(_, let failed?) = await app.account.signIn(using: webAuthenticationSession) {
++      if case .signedOut(_, let failed?) = await app.account.signIn(using: kettuWebSignIn) {
+         failure = failed
+       }
+     }
 diff --git a/Kettu/Welcome/OnboardingSteps.swift b/Kettu/Welcome/OnboardingSteps.swift
 index 0c09bef..6f2fa7b 100644
 --- a/Kettu/Welcome/OnboardingSteps.swift
@@ -603,6 +856,28 @@ index c5a0dff..4b0ead4 100644
      }
      .safeAreaInset(edge: .bottom, spacing: 0) {
        VStack(spacing: 10) { actions() }
+diff --git a/Kettu/Welcome/WelcomeView.swift b/Kettu/Welcome/WelcomeView.swift
+index b58c5a1..812b7ad 100644
+--- a/Kettu/Welcome/WelcomeView.swift
++++ b/Kettu/Welcome/WelcomeView.swift
+@@ -33,7 +33,7 @@ enum OnboardingWay: String {
+ /// cross-fades. Leaving midway comes back to the same step.
+ struct WelcomeView: View {
+   @Environment(\.appModel) private var app
+-  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
++  @Environment(\.kettuWebSignIn) private var kettuWebSignIn
+   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+   @AppStorage("onboardingSteps") private var savedSteps = ""
+   @AppStorage("onboardingWay") private var savedWay = ""
+@@ -225,7 +225,7 @@ struct WelcomeView: View {
+   /// Going back from the computers skips signing in, which is done.
+   private func signIn() {
+     Task {
+-      switch await app.account.signIn(using: webAuthenticationSession) {
++      switch await app.account.signIn(using: kettuWebSignIn) {
+       case .signedIn:
+         forward = true
+         withAnimation(motion) {
 diff --git a/Packages/KettuKit/Package.resolved b/Packages/KettuKit/Package.resolved
 index d0dd2c4..8c92c51 100644
 --- a/Packages/KettuKit/Package.resolved
