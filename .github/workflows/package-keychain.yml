@@ -36,7 +36,7 @@ jobs:
             plutil -insert 'com\.apple\.developer\.team-identifier' -string KETTU16APP "$plist"
             plutil -insert keychain-access-groups -json '["KETTU16APP.sh.kettu.ios"]' "$plist"
             codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$plist" "$bundle"
-            codesign -d --entitlements - "$bundle" > "$plist.readback"
+            codesign -d --entitlements :- "$bundle" > "$plist.readback"
             test "$(plutil -extract application-identifier raw "$plist.readback")" = "KETTU16APP.$identifier"
             test "$(plutil -extract keychain-access-groups.0 raw "$plist.readback")" = "KETTU16APP.sh.kettu.ios"
           }
