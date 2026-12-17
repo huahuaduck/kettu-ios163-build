@@ -1,7 +1,16 @@
 diff --git a/Kettu.xcodeproj/project.pbxproj b/Kettu.xcodeproj/project.pbxproj
-index 7d8d44f..dae5371 100644
+index 7d8d44f..dcbd28b 100644
 --- a/Kettu.xcodeproj/project.pbxproj
 +++ b/Kettu.xcodeproj/project.pbxproj
+@@ -468,7 +468,7 @@
+ 				CLANG_ENABLE_MODULES = YES;
+ 				CLANG_ENABLE_OBJC_ARC = YES;
+ 				COPY_PHASE_STRIP = NO;
+-				CURRENT_PROJECT_VERSION = 1;
++				CURRENT_PROJECT_VERSION = 2;
+ 				DEBUG_INFORMATION_FORMAT = dwarf;
+ 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+ 				ENABLE_TESTABILITY = YES;
 @@ -478,7 +478,7 @@
  					"DEBUG=1",
  					"$(inherited)",
@@ -11,7 +20,13 @@ index 7d8d44f..dae5371 100644
  				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
  				MARKETING_VERSION = 0.0.10;
  				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
-@@ -503,7 +503,7 @@
+@@ -498,12 +498,12 @@
+ 				CLANG_ENABLE_MODULES = YES;
+ 				CLANG_ENABLE_OBJC_ARC = YES;
+ 				COPY_PHASE_STRIP = NO;
+-				CURRENT_PROJECT_VERSION = 1;
++				CURRENT_PROJECT_VERSION = 2;
+ 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
  				ENABLE_NS_ASSERTIONS = NO;
  				ENABLE_STRICT_OBJC_MSGSEND = YES;
  				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -35,7 +50,7 @@ index 60e9f44..34f8016 100644
      },
      {
 diff --git a/Kettu/Account/AccountModel.swift b/Kettu/Account/AccountModel.swift
-index 85565ca..ebd004b 100644
+index 85565ca..493dc93 100644
 --- a/Kettu/Account/AccountModel.swift
 +++ b/Kettu/Account/AccountModel.swift
 @@ -1,6 +1,7 @@
@@ -75,7 +90,7 @@ index 85565ca..ebd004b 100644
      let task = Task { await core.signIn(with: web) }
      signing = task
      defer { signing = nil }
-@@ -273,3 +259,96 @@ struct CloudServices: Sendable {
+@@ -273,3 +259,156 @@ struct CloudServices: Sendable {
        "\(text, privacy: .public) is no http or https URL; using the project's service")
    }
  }
@@ -104,58 +119,115 @@ index 85565ca..ebd004b 100644
 +  }
 +}
 +
-+/// A new presentation context and continuation for each iOS 16.3 sign-in.
++/// Uses the system authentication sheet when available and the default browser when it cannot start.
 +@MainActor
-+private final class KettuLegacyLogin: NSObject, ASWebAuthenticationPresentationContextProviding {
-+  private let window: UIWindow
++final class KettuLegacyLogin: NSObject, ASWebAuthenticationPresentationContextProviding {
++  private static var browserAttempt: KettuLegacyLogin?
++  private static let logger = Logger(subsystem: "sh.kettu.ios", category: "legacy-sign-in")
++
++  private let url: URL
++  private let state: String
++  private let window: UIWindow?
 +  private var session: ASWebAuthenticationSession?
 +  private var pending: CheckedContinuation<URL, any Error>?
++  private var timeout: Task<Void, Never>?
 +
-+  private init(window: UIWindow) {
++  private init(url: URL, state: String, window: UIWindow?) {
++    self.url = url
++    self.state = state
 +    self.window = window
 +    super.init()
 +  }
 +
 +  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-+    window
++    window ?? ASPresentationAnchor()
 +  }
 +
 +  static func open(_ url: URL) async throws -> URL {
-+    guard let window = UIApplication.shared.connectedScenes
-+      .compactMap({ $0 as? UIWindowScene })
-+      .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil })?.keyWindow
-+    else { throw URLError(.cannotLoadFromNetwork) }
-+    let login = KettuLegacyLogin(window: window)
++    guard url.scheme == "https", let state = Self.state(from: url), !state.isEmpty else {
++      throw URLError(.badURL)
++    }
++    let window = UIApplication.shared.connectedScenes
++      .compactMap { $0 as? UIWindowScene }
++      .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
++      .sorted { $0.activationState == .foregroundActive && $1.activationState != .foregroundActive }
++      .first(where: { $0.keyWindow != nil })?.keyWindow
++    let login = KettuLegacyLogin(url: url, state: state, window: window)
 +    return try await withTaskCancellationHandler {
-+      try Task.checkCancellation()
-+      return try await login.start(url)
++      try await login.start()
 +    } onCancel: {
 +      Task { @MainActor in login.cancel() }
 +    }
 +  }
 +
-+  private func start(_ url: URL) async throws -> URL {
++  static func receive(_ url: URL) -> Bool {
++    guard let attempt = browserAttempt,
++      let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
++      parts.scheme == AccountService.callbackScheme,
++      parts.host == nil,
++      parts.path == "/signin/callback",
++      state(from: url) == attempt.state
++    else { return false }
++    attempt.finish(.success(url))
++    return true
++  }
++
++  private static func state(from url: URL) -> String? {
++    let states = URLComponents(url: url, resolvingAgainstBaseURL: false)?
++      .queryItems?.filter { $0.name == "state" } ?? []
++    return states.count == 1 ? states[0].value : nil
++  }
++
++  private func start() async throws -> URL {
 +    try Task.checkCancellation()
 +    return try await withCheckedThrowingContinuation { continuation in
 +      pending = continuation
-+      let browser = ASWebAuthenticationSession(
-+        url: url, callbackURLScheme: AccountService.callbackScheme
-+      ) { [weak self] callback, error in
-+        Task { @MainActor in
-+          if let failure = error as? ASWebAuthenticationSessionError, failure.code == .canceledLogin {
-+            self?.finish(.failure(SignInCancelled()))
-+          } else if let error {
-+            self?.finish(.failure(error))
-+          } else if let callback {
-+            self?.finish(.success(callback))
-+          } else {
-+            self?.finish(.failure(URLError(.badServerResponse)))
-+          }
-+        }
++      guard window != nil else {
++        Self.logger.notice("No foreground window for the sign-in sheet")
++        openBrowser()
++        return
++      }
++      let browser = ASWebAuthenticationSession(url: url, callbackURLScheme: AccountService.callbackScheme) {
++        [weak self] callback, error in
++        Task { @MainActor in self?.sheetFinished(callback, error) }
 +      }
 +      session = browser
 +      browser.presentationContextProvider = self
-+      if !browser.start() { finish(.failure(URLError(.cannotConnectToHost))) }
++      if !browser.start() {
++        Self.logger.notice("The sign-in sheet did not start")
++        openBrowser()
++      }
++    }
++  }
++
++  private func sheetFinished(_ callback: URL?, _ error: (any Error)?) {
++    guard session != nil, pending != nil else { return }
++    if let failure = error as? ASWebAuthenticationSessionError, failure.code == .canceledLogin {
++      finish(.failure(SignInCancelled()))
++    } else if let callback, error == nil {
++      finish(.success(callback))
++    } else {
++      if let error {
++        let detail = error as NSError
++        Self.logger.notice("Sign-in sheet error domain \(detail.domain, privacy: .public) code \(detail.code, privacy: .public)")
++      }
++      openBrowser()
++    }
++  }
++
++  private func openBrowser() {
++    session = nil
++    Self.browserAttempt?.cancel()
++    Self.browserAttempt = self
++    timeout = Task { [weak self] in
++      do { try await Task.sleep(for: .seconds(300)) }
++      catch { return }
++      self?.finish(.failure(SignInCancelled()))
++    }
++    UIApplication.shared.open(url) { [weak self] opened in
++      Task { @MainActor in
++        if !opened { self?.finish(.failure(URLError(.cannotOpenFile))) }
++      }
 +    }
 +  }
 +
@@ -169,6 +241,9 @@ index 85565ca..ebd004b 100644
 +    guard let continuation = pending else { return }
 +    pending = nil
 +    session = nil
++    timeout?.cancel()
++    timeout = nil
++    if Self.browserAttempt === self { Self.browserAttempt = nil }
 +    continuation.resume(with: result)
 +  }
 +}
@@ -414,6 +489,21 @@ index a7334c0..5b79688 100644
          }
        }
        .sheet(item: $group, onDismiss: { Task { await readComputers() } }) { model in
+diff --git a/Kettu/Main/MainView.swift b/Kettu/Main/MainView.swift
+index 979f1f6..8226b79 100644
+--- a/Kettu/Main/MainView.swift
++++ b/Kettu/Main/MainView.swift
+@@ -119,7 +119,9 @@ struct MainView: View {
+           PairingView(app: app, link: request.link) { app.pairing = nil }
+         }
+       }
+-      .onOpenURL { app.handle($0, regular: sizeClass == .regular) }
++      .onOpenURL { url in
++        if !KettuLegacyLogin.receive(url) { app.handle(url, regular: sizeClass == .regular) }
++      }
+       .kettuOnChange(of: app.openedPairing?.id, initial: true) { showOpenedPairing() }
+       .kettuOnChange(of: app.lock.locked) { showOpenedPairing() }
+       .kettuOnChange(of: sizeClass, initial: true) {
 diff --git a/Kettu/Marketplace/MarketInstalled.swift b/Kettu/Marketplace/MarketInstalled.swift
 index fb7c273..c9fc1e3 100644
 --- a/Kettu/Marketplace/MarketInstalled.swift
@@ -646,6 +736,27 @@ index 780f828..6415c31 100644
      .frame(maxHeight: 330)
      .fixedSize(horizontal: false, vertical: true)
    }
+diff --git a/Kettu/Resources/Localizable.xcstrings b/Kettu/Resources/Localizable.xcstrings
+index eb1d3bf..c65d908 100644
+--- a/Kettu/Resources/Localizable.xcstrings
++++ b/Kettu/Resources/Localizable.xcstrings
+@@ -33587,6 +33587,16 @@
+         }
+       }
+     },
++    "Opens kettu.sh and brings you back after sign-in.": {
++      "localizations": {
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "打开 kettu.sh，登录完成后返回。"
++          }
++        }
++      }
++    },
+     "Opens kettu.sh in a secure sheet, then brings you back.": {
+       "localizations": {
+         "zh-Hans": {
 diff --git a/Kettu/Session/Composer.swift b/Kettu/Session/Composer.swift
 index 201c609..c01fe0a 100644
 --- a/Kettu/Session/Composer.swift
@@ -844,7 +955,7 @@ index 5ac1937..d11993a 100644
        }
      }
 diff --git a/Kettu/Welcome/OnboardingSteps.swift b/Kettu/Welcome/OnboardingSteps.swift
-index 0c09bef..6f2fa7b 100644
+index 0c09bef..8bab805 100644
 --- a/Kettu/Welcome/OnboardingSteps.swift
 +++ b/Kettu/Welcome/OnboardingSteps.swift
 @@ -50,7 +50,7 @@ struct OnboardingContent<Content: View, Actions: View>: View {
@@ -856,6 +967,24 @@ index 0c09bef..6f2fa7b 100644
        VStack(spacing: 6) { actions }
          .padding(.horizontal, 20)
          .padding(.top, 8)
+@@ -384,7 +384,16 @@ struct OnboardingSignIn: View {
+         Button(action: signIn) { TrailingSymbol(title: Text("Continue with kettu.sh"), icon: .external) }
+           .buttonStyle(.primary(.large, fill: true))
+           .disabled(app.account.isSigningIn)
+-        OnboardingFine(icon: .lock, text: Text("Opens kettu.sh in a secure sheet, then brings you back."))
++        if app.account.isSigningIn {
++          Button("Cancel", action: app.account.cancelSignIn)
++            .buttonStyle(.ghost(.large, fill: true))
++        }
++        let signInNote: LocalizedStringKey = if #available(iOS 16.4, *) {
++          "Opens kettu.sh in a secure sheet, then brings you back."
++        } else {
++          "Opens kettu.sh and brings you back after sign-in."
++        }
++        OnboardingFine(icon: .lock, text: Text(signInNote))
+           .padding(.top, 10)
+       }
+     }
 diff --git a/Kettu/Welcome/StartParts.swift b/Kettu/Welcome/StartParts.swift
 index c5a0dff..4b0ead4 100644
 --- a/Kettu/Welcome/StartParts.swift
@@ -870,7 +999,7 @@ index c5a0dff..4b0ead4 100644
      .safeAreaInset(edge: .bottom, spacing: 0) {
        VStack(spacing: 10) { actions() }
 diff --git a/Kettu/Welcome/WelcomeView.swift b/Kettu/Welcome/WelcomeView.swift
-index b58c5a1..812b7ad 100644
+index b58c5a1..bf827da 100644
 --- a/Kettu/Welcome/WelcomeView.swift
 +++ b/Kettu/Welcome/WelcomeView.swift
 @@ -33,7 +33,7 @@ enum OnboardingWay: String {
@@ -882,7 +1011,18 @@ index b58c5a1..812b7ad 100644
    @Environment(\.accessibilityReduceMotion) private var reduceMotion
    @AppStorage("onboardingSteps") private var savedSteps = ""
    @AppStorage("onboardingWay") private var savedWay = ""
-@@ -225,7 +225,7 @@ struct WelcomeView: View {
+@@ -108,7 +108,9 @@ struct WelcomeView: View {
+       .fullScreenCover(item: $pairing) { pairing in
+         PairingView(app: app, link: pairing.link, onboarding: way ?? .local, close: pairingClosed)
+       }
+-      .onOpenURL { app.openPairing($0) }
++      .onOpenURL { url in
++        if !KettuLegacyLogin.receive(url) { app.openPairing(url) }
++      }
+       .kettuOnChange(of: app.openedPairing?.id, initial: true) {
+         // A link opened from another app takes the place of a pairing page already open.
+         guard let request = app.openedPairing else { return }
+@@ -225,7 +227,7 @@ struct WelcomeView: View {
    /// Going back from the computers skips signing in, which is done.
    private func signIn() {
      Task {
