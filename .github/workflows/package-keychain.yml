@@ -1,0 +1,53 @@
+name: Package Kettu with its Keychain identity
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  package:
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Kettu-iOS16.3-arm64
+          run-id: "50145426199"
+          github-token: ${{ github.token }}
+          path: input
+      - name: Sign app and extensions with an app-specific Keychain group
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'a0c4438f72d1bb1658939f60ed753a7e37ad5707696312452ccefeaf5a1df3b8  input/Kettu-iOS16.3-full-unsigned.ipa' | shasum -a 256 -c
+          mkdir -p output extracted
+          unzip -q input/Kettu-iOS16.3-full-unsigned.ipa -d extracted
+          app=extracted/Payload/Kettu.app
+          sign_bundle() {
+            local bundle="$1"
+            local identifier
+            identifier=$(plutil -extract CFBundleIdentifier raw "$bundle/Info.plist")
+            case "$identifier" in
+              sh.kettu.ios|sh.kettu.ios.widgets|sh.kettu.ios.notifications|sh.kettu.ios.share) ;;
+              *) echo "Unexpected bundle ID"; return 1 ;;
+            esac
+            plist="$RUNNER_TEMP/$identifier.plist"
+            plutil -create xml1 "$plist"
+            plutil -insert application-identifier -string "KETTU16APP.$identifier" "$plist"
+            plutil -insert 'com\.apple\.developer\.team-identifier' -string KETTU16APP "$plist"
+            plutil -insert keychain-access-groups -json '["KETTU16APP.sh.kettu.ios"]' "$plist"
+            codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$plist" "$bundle"
+            codesign -d --entitlements - "$bundle" > "$plist.readback"
+            test "$(plutil -extract application-identifier raw "$plist.readback")" = "KETTU16APP.$identifier"
+            test "$(plutil -extract keychain-access-groups.0 raw "$plist.readback")" = "KETTU16APP.sh.kettu.ios"
+          }
+          for extension in "$app"/PlugIns/*.appex; do sign_bundle "$extension"; done
+          sign_bundle "$app"
+          codesign --verify --deep --strict "$app"
+          (cd extracted && zip -qry ../output/Kettu-iOS16.3-build2-keychain.ipa Payload)
+          shasum -a 256 output/*.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kettu-iOS16.3-build2-keychain
+          path: output/*.ipa
+          if-no-files-found: error
+          retention-days: 3
